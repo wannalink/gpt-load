@@ -20,7 +20,7 @@ suggested_hardware: zero-a10g
 
 API keys, subscription accounts, traffic scheduling, failure handling, request logs, and usage accounting — behind a single entry point.
 
-English · [中文](README_CN.md) · [日本語](README_JP.md) | [Official Website](https://www.gpt-load.com)
+English · [中文](README_CN.md) · [日本語](README_JP.md) | [Official Website](https://gpt-load.com)
 
 [![Release](https://img.shields.io/github/v/tag/tbphp/gpt-load?filter=v2.*)](https://github.com/tbphp/gpt-load/releases)
 [![Docker](https://img.shields.io/badge/Docker-ghcr.io%2Ftbphp%2Fgpt--load%3A2-2496ED?logo=docker&logoColor=white)](https://github.com/tbphp/gpt-load/pkgs/container/gpt-load)
@@ -43,6 +43,14 @@ English · [中文](README_CN.md) · [日本語](README_JP.md) | [Official Websi
 
 <table>
 <tbody>
+<tr>
+<td width="180"><a href="https://www.qiniu.com/ai/free-models/conatus-2026?utm_source=gpt_load&amp;utm_medium=oss&amp;utm_campaign=comatus_202611&amp;utm_content=readme" target="_blank" rel="sponsored noopener noreferrer"><img src="./screenshot/qiniu-sponsor.png" alt="Qiniu Cloud" width="150"></a></td>
+<td><strong>Thank you to Qiniu Cloud for sponsoring this project!</strong><br>Qiniu Cloud (02567.HK) offers an enterprise MaaS platform that gives you one-stop access to over 150 leading models worldwide. It supports major model providers&#x27; protocols and handles text, images, audio, video, and files, serving more than 1.8 million enterprise developers.<br><strong>New enterprise users can claim 20 million tokens for free. With the year-end offer, new users can get <a href="https://www.qiniu.com/ai/free-models/conatus-2026?utm_source=gpt_load&amp;utm_medium=oss&amp;utm_campaign=comatus_202611&amp;utm_content=readme" target="_blank" rel="sponsored noopener noreferrer">up to 1 billion free tokens per day</a>.</strong></td>
+</tr>
+<tr>
+<td width="180"><a href="https://api.fenno.ai/?utm_source=gpt_load&amp;utm_medium=oss&amp;utm_campaign=fenno_202611&amp;utm_content=readme" target="_blank" rel="sponsored noopener noreferrer"><img src="./screenshot/fenno-sponsor.jpg" alt="Fenno.ai" width="150"></a></td>
+<td><strong>Thank you to Fenno.ai for sponsoring this project!</strong><br>Fenno.ai is an API gateway for coding, with a focus on Codex. Use one API key for coding models such as GPT, Claude, and Grok. It supports both OpenAI and Anthropic protocols and connects directly to tools such as Codex, Claude Code, Cline, and OpenCode. Business-to-business payments and invoicing are available for entities in China and overseas.<br><strong>New users can <a href="https://api.fenno.ai/?utm_source=gpt_load&amp;utm_medium=oss&amp;utm_campaign=fenno_202611&amp;utm_content=readme" target="_blank" rel="sponsored noopener noreferrer">try $50 in credits for $1.99</a>. Earn up to 20% in referral commissions when you invite friends. The more you invite, the more you earn.</strong></td>
+</tr>
 <tr>
 <td width="180"><a href="https://ofox.ai/?utm_source=github&amp;utm_medium=sponsorship&amp;utm_content=gpt_load" target="_blank" rel="noopener noreferrer"><img src="./screenshot/ofoxai.svg" alt="OfoxAI" width="150"></a></td>
 <td><strong>OfoxAI: Text, image, and video AI in one platform</strong><br>OfoxAI is a unified AI API platform bringing together text, image, and video models from multiple providers. With OpenAI-compatible endpoints and native Anthropic and Gemini interfaces, developers can access models for AI applications, agents, and content creation through one platform. <a href="https://ofox.ai/?utm_source=github&amp;utm_medium=sponsorship&amp;utm_content=gpt_load" target="_blank" rel="noopener noreferrer">Explore OfoxAI models and APIs →</a></td>
@@ -238,7 +246,6 @@ At startup, the application reads `.env` in the current directory; existing proc
 | `HTTP_PROXY` | Empty | Environment proxy for HTTP upstream requests. |
 | `HTTPS_PROXY` | Empty | Environment proxy for HTTPS upstream requests. |
 | `NO_PROXY` | Empty | Comma-separated hosts, domains, or IPs that bypass the environment proxy. |
-| `UPSTREAM_USER_AGENT_FALLBACK` | Empty, uses `GPT-Load/<version>` | Fallback User-Agent for ordinary-channel API requests, credential probes, model discovery, and Responses WebSocket handshakes. Used only when the final UA is missing, empty, or whitespace-only after header rules; nonempty rule/client values take precedence. Example: `Go-http-client/1.1` (fixed, not protocol-dependent). Subscription adapter identities are unchanged. Restart after changes. |
 | `LOG_LEVEL` | `info` | Supports `panic`, `fatal`, `error`, `warn`, `warning`, `info`, `debug`, and `trace`; invalid values warn and fall back to `info`. |
 | `LOG_FORMAT` | `text` | Supports `text` and `json`; any other value fails startup. |
 | `MODELS_DEV_AUTO_SYNC_ENABLED` | Unset, initial default `true` | When unset, uses the persisted management UI setting; when set, forces Models.dev auto-sync on or off and makes the same UI option read-only. |
@@ -252,7 +259,7 @@ Environment proxies apply only when no proxy is specified on the credential, gro
 > [!WARNING]
 > GPT-Load 2.0 is a complete rewrite. It **cannot** open, import, or migrate 1.x data in place.
 
-Deploy 2.0 with its own database, `DATA_DIR`, port, and Docker volume. Cut traffic over only after verification, and keep the original 1.x deployment until the rollback window closes. Documentation for the 1.4.x maintenance line is at the [official docs](https://www.gpt-load.com/docs).
+Deploy 2.0 with its own database, `DATA_DIR`, port, and Docker volume. Cut traffic over only after verification, and keep the original 1.x deployment until the rollback window closes. Documentation for the 1.4.x maintenance line is at the [official docs](https://gpt-load.com/en/v1/docs).
 
 ## Open-source dependencies
 
