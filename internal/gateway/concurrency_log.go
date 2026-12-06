@@ -30,7 +30,7 @@ func (h *Handler) wrapRequestConcurrencyRelease(keyID uint, keyName string, inne
 		"key_name":  keyName,
 		"global":    snap.Global,
 		"key_count": snap.AccessKeys[keyID],
-	}).Info("[CONCURRENCY] Request concurrency acquired")
+	}).Debug("[CONCURRENCY] Request concurrency acquired")
 
 	return sync.OnceFunc(func() {
 		innerRelease()
@@ -42,7 +42,7 @@ func (h *Handler) wrapRequestConcurrencyRelease(keyID uint, keyName string, inne
 			"duration_ms": duration.Milliseconds(),
 			"global":      afterSnap.Global,
 			"key_count":   afterSnap.AccessKeys[keyID],
-		}).Info("[CONCURRENCY] Request concurrency released")
+		}).Debug("[CONCURRENCY] Request concurrency released")
 	})
 }
 
@@ -65,7 +65,7 @@ func (h *Handler) wrapGroupConcurrencyRelease(groupID uint, group state.GroupVie
 		"group_id":    groupID,
 		"group_name":  group.Name,
 		"group_count": snap.Groups[groupID],
-	}).Info("[CONCURRENCY] Group concurrency acquired")
+	}).Debug("[CONCURRENCY] Group concurrency acquired")
 
 	return sync.OnceFunc(func() {
 		innerRelease()
@@ -77,6 +77,6 @@ func (h *Handler) wrapGroupConcurrencyRelease(groupID uint, group state.GroupVie
 			"group_name":  group.Name,
 			"duration_ms": duration.Milliseconds(),
 			"group_count": afterSnap.Groups[groupID],
-		}).Info("[CONCURRENCY] Group concurrency released")
+		}).Debug("[CONCURRENCY] Group concurrency released")
 	})
 }

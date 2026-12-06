@@ -1170,6 +1170,7 @@ func (handler *Handler) executeAttempts(
 		return decision.Retry != health.RetryNone
 	}
 	requestStartedAt := handler.requestNow()
+	lastAttemptAt := requestStartedAt
 	lastDecision := health.Decision{Retry: health.RetryNextCandidate}
 	for forwardAttempts < forwardAttemptLimit {
 		if ginContext.Request.Context().Err() != nil {
@@ -1217,7 +1218,7 @@ func (handler *Handler) executeAttempts(
 			var err error
 			selection, err = iterator.Next()
 			if errors.Is(err, scheduler.ErrExhausted) {
-				if lastDecision.Retry != health.RetryNone && handler.waitCandidateCooldown(ginContext.Request.Context(), snapshot, iterator, requestStartedAt, forwardAttempts) {
+				if lastDecision.Retry != health.RetryNone && handler.waitCandidateCooldown(ginContext.Request.Context(), snapshot, iterator, lastAttemptAt, forwardAttempts) {
 					continue
 				}
 				break
@@ -1508,6 +1509,7 @@ func (handler *Handler) executeAttempts(
 		} else {
 			result = handler.forwarder.Forward(ginContext.Request.Context(), input)
 		}
+		lastAttemptAt = handler.now()
 		releaseGroup()
 		result = normalizeUpstreamResultContract(result)
 		if !stream && result.HasResponse() && !result.ProviderErrorBeforeCommit &&
@@ -1556,15 +1558,18 @@ func (handler *Handler) executeAttempts(
 				)
 				recorder.completeStream(result, optionalModelValue(selection.UpstreamModelID), recordedAttempt)
 			}
-			handler.applyGroupDecisionEffect(
-				selection.Group,
-				ref,
-				0,
-				decision,
-				result.StatusCode,
-				attemptNow,
-				optionalModelValue(selection.UpstreamModelID),
-			)
+			modelsToCooldown := resolveModelsToCooldown(result, decision, optionalModelValue(selection.UpstreamModelID))
+			for _, m := range modelsToCooldown {
+				handler.applyGroupDecisionEffect(
+					selection.Group,
+					ref,
+					0,
+					decision,
+					result.StatusCode,
+					attemptNow,
+					m,
+				)
+			}
 			if stream && result.Stream.EndReason == StreamEndCleanEOF {
 				handler.recordCredentialSuccess(ref, attemptNow)
 				health.ReduceGeminiBackoffOnSuccess(selection.GroupID, optionalModelValue(selection.UpstreamModelID))
@@ -1587,7 +1592,10 @@ func (handler *Handler) executeAttempts(
 				recorder.completeCanceled(ginContext.Request.Context(), 0, recordedAttempt)
 			}
 			if decision.Effect == health.EffectCooldownModel {
-				handler.applyGroupDecisionEffect(selection.Group, ref, 0, decision, result.StatusCode, attemptNow, optionalModelValue(selection.UpstreamModelID))
+				modelsToCooldown := resolveModelsToCooldown(result, decision, optionalModelValue(selection.UpstreamModelID))
+				for _, m := range modelsToCooldown {
+					handler.applyGroupDecisionEffect(selection.Group, ref, 0, decision, result.StatusCode, attemptNow, m)
+				}
 			}
 			return
 		}
@@ -1602,15 +1610,18 @@ func (handler *Handler) executeAttempts(
 			selection, normalizedCredential.secrets, result, decision, attemptStarted, attemptCompleted,
 		)
 		lastAttemptIndex = recordedAttempt
-		handler.applyGroupDecisionEffect(
-			selection.Group,
-			ref,
-			refreshCooldownCredentialVersion(result, ref.Version),
-			decision,
-			result.StatusCode,
-			attemptNow,
-			optionalModelValue(selection.UpstreamModelID),
-		)
+		modelsToCooldown := resolveModelsToCooldown(result, decision, optionalModelValue(selection.UpstreamModelID))
+		for _, m := range modelsToCooldown {
+			handler.applyGroupDecisionEffect(
+				selection.Group,
+				ref,
+				refreshCooldownCredentialVersion(result, ref.Version),
+				decision,
+				result.StatusCode,
+				attemptNow,
+				m,
+			)
+		}
 		if decision.Retry == health.RetryRefreshCredential &&
 			!authRefreshReplayUsed && forwardAttempts < forwardAttemptLimit {
 			refreshRetry = &credentialRefreshRetry{selection: selection, ref: ref}

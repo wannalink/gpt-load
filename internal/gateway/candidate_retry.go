@@ -39,7 +39,7 @@ func (handler *Handler) waitCandidateCooldown(
 	ctx context.Context,
 	snapshot *state.ConfigSnapshot,
 	iterator *scheduler.Iterator,
-	requestStartedAt time.Time,
+	lastAttemptAt time.Time,
 	forwardAttempts int,
 ) bool {
 	if ctx.Err() != nil {
@@ -52,7 +52,7 @@ func (handler *Handler) waitCandidateCooldown(
 	}
 
 	timeoutBudget := candidateRetryTimeoutBudget(snapshot)
-	effectiveDeadline := requestStartedAt.Add(timeoutBudget - 2*time.Second)
+	effectiveDeadline := lastAttemptAt.Add(timeoutBudget - 2*time.Second)
 
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(effectiveDeadline) {
 		effectiveDeadline = ctxDeadline.Add(-500 * time.Millisecond)

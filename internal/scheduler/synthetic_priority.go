@@ -10,6 +10,7 @@ import (
 )
 
 type priorityTier struct {
+	targetModel     string
 	regular         candidatePool
 	storeDowngraded candidatePool
 	tried           map[uint]struct{}
@@ -51,6 +52,7 @@ func initSyntheticIterator(iterator *Iterator, snapshot *state.ConfigSnapshot, q
 			iterator.staticReason = reason
 		}
 		tier := priorityTier{
+			targetModel:     targetModel,
 			regular:         newCandidatePool(),
 			storeDowngraded: newCandidatePool(),
 			tried:           make(map[uint]struct{}),
@@ -111,8 +113,15 @@ func (iterator *Iterator) advanceSyntheticPriority(selection Selection) {
 		return
 	}
 	priority := selection.Group.Priority
+	var model string
+	if selection.UpstreamModelID != nil {
+		model = *selection.UpstreamModelID
+	}
 	for i := range iterator.priorityTiers {
 		tier := &iterator.priorityTiers[i]
+		if tier.targetModel != model && model != "" {
+			continue
+		}
 		tierPool := &tier.regular
 		if selection.ResponsesStoreDowngraded {
 			tierPool = &tier.storeDowngraded

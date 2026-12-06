@@ -352,3 +352,43 @@ func TestJudgeExecutionGeminiHighDemand(t *testing.T) {
 		t.Errorf("CooldownUntil = %v, want %v", decision.CooldownUntil, expected)
 	}
 }
+
+func TestParseGeminiQuotaModel(t *testing.T) {
+	tests := []struct {
+		name      string
+		text      string
+		wantModel string
+		wantOk    bool
+	}{
+		{
+			name: "exact user error message with description",
+			text: "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-4-hydrogen, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits. Please retry in 5h39m19.721767853s.",
+			wantModel: "gemini-4-hydrogen",
+			wantOk:    true,
+		},
+		{
+			name: "error message with please retry in duration without comma",
+			text: "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.6-flash Please retry in 3h7m1.473191079s.",
+			wantModel: "gemini-3.6-flash",
+			wantOk:    true,
+		},
+		{
+			name: "error message without model",
+			text: "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15",
+			wantModel: "",
+			wantOk:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotModel, gotOk := ParseGeminiQuotaModel(tt.text)
+			if gotOk != tt.wantOk {
+				t.Fatalf("ParseGeminiQuotaModel() ok = %v, want %v", gotOk, tt.wantOk)
+			}
+			if gotModel != tt.wantModel {
+				t.Fatalf("ParseGeminiQuotaModel() model = %q, want %q", gotModel, tt.wantModel)
+			}
+		})
+	}
+}

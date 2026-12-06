@@ -109,6 +109,35 @@ func IsGeminiInputTokenLimitMarkers(markers string) bool {
 			!strings.Contains(markers, "per minute") && !strings.Contains(markers, "tpm"))
 }
 
+// ParseGeminiQuotaModel extracts the model name from Gemini's free tier quota error message,
+// e.g. "... model: gemini-4-hydrogen, description: ..." or "... model: gemini-3.6-flash Please retry in ...".
+func ParseGeminiQuotaModel(text string) (string, bool) {
+	lower := strings.ToLower(text)
+	idx := strings.Index(lower, "model: ")
+	if idx == -1 {
+		return "", false
+	}
+	remaining := strings.TrimSpace(text[idx+len("model: "):])
+	if remaining == "" {
+		return "", false
+	}
+	fields := strings.FieldsFunc(remaining, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	})
+	if len(fields) == 0 {
+		return "", false
+	}
+	words := strings.Fields(strings.TrimSpace(fields[0]))
+	if len(words) == 0 {
+		return "", false
+	}
+	model := strings.TrimSpace(words[0])
+	if model == "" {
+		return "", false
+	}
+	return model, true
+}
+
 // geminiFreeTierQuotaDecision inspects the execution attempt for Gemini's free tier quota error
 // ("Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit:")
 // and returns a Decision forcing a model-specific cooldown (EffectCooldownModel) for the specific key-model pair
@@ -153,6 +182,7 @@ func geminiFreeTierQuotaDecision(attempt ExecutionAttempt) (Decision, bool) {
 		EffectCooldownModel,
 		RuleID("gemini.free_tier_quota_model_cooldown"),
 	)
+	res.QuotaCooldown = true
 
 	if d, ok := parseGeminiRetryDuration(attempt.Evidence.Summary); ok {
 		res.CooldownUntil = attempt.Now.Add(d)

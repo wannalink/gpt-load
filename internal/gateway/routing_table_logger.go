@@ -54,7 +54,11 @@ func logRoutingTable(
 			if len(models) > 0 {
 				targetModels = models
 			}
+		} else {
+			return
 		}
+	} else {
+		return
 	}
 
 	// 2. Gather key & cooldown stats for each target model

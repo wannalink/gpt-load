@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,29 @@ func syntheticModelName(externalModel string, originalMetadata dialect.RequestMe
 		return *originalMetadata.Model
 	}
 	return externalModel
+}
+
+func resolveModelsToCooldown(result UpstreamResult, decision health.Decision, upstreamModel string) []string {
+	models := make([]string, 0, 2)
+	if upstreamModel != "" {
+		models = append(models, upstreamModel)
+	}
+	if decision.RuleID == "gemini.free_tier_quota_model_cooldown" {
+		summary := result.ErrorSummary
+		if summary == "" && result.ExecutionError != nil {
+			summary = result.ExecutionError.Summary
+		}
+		if parsedModel, ok := health.ParseGeminiQuotaModel(summary); ok && parsedModel != "" {
+			if !slices.Contains(models, parsedModel) {
+				models = append(models, parsedModel)
+			}
+			unprefixed := strings.TrimPrefix(parsedModel, "models/")
+			if !slices.Contains(models, unprefixed) {
+				models = append(models, unprefixed)
+			}
+		}
+	}
+	return models
 }
 
 func (handler *Handler) applyForkGroupDecisionEffect(
