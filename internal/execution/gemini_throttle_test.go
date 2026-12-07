@@ -640,3 +640,112 @@ func TestGeminiSyntheticRouteFailsOverFastWhenModelPaused(t *testing.T) {
 		t.Fatalf("callCount = %d, want 1 (should fail fast without upstream HTTP call)", callCount)
 	}
 }
+
+func TestGeminiWindowStartUpdatesAfterSleepAndIgnoresStaleRelease(t *testing.T) {
+	currentTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	state := newGeminiRateLimitState()
+	state.nowFunc = func() time.Time { return currentTime }
+	state.sleepFunc = func(ctx context.Context, d time.Duration) error {
+		currentTime = currentTime.Add(d)
+		return nil
+	}
+
+	// Fill window 1, keeping request 1's release pending across the window boundary.
+	slowRelease, err := state.beforeSend(context.Background())
+	if err != nil {
+		t.Fatalf("req 1 failed: %v", err)
+	}
+	for i := 2; i <= GeminiProactiveLimit; i++ {
+		rel, err := state.beforeSend(context.Background())
+		if err != nil {
+			t.Fatalf("req %d failed: %v", i, err)
+		}
+		rel(http.StatusOK, false)
+	}
+
+	// 21st request sleeps past 5m5s and starts window 2 at 12:05:05.
+	rel21, err := state.beforeSend(context.Background())
+	if err != nil {
+		t.Fatalf("req 21 failed: %v", err)
+	}
+	rel21(http.StatusOK, false)
+
+	expectedWin2Start := time.Date(2026, 1, 1, 12, 5, 5, 0, time.UTC)
+	state.mu.Lock()
+	winStart := state.windowStart
+	count := state.requestCount
+	state.mu.Unlock()
+	if !winStart.Equal(expectedWin2Start) {
+		t.Fatalf("windowStart = %v, want %v", winStart, expectedWin2Start)
+	}
+	if count != 1 {
+		t.Fatalf("requestCount = %d, want 1", count)
+	}
+
+	// Slow request from window 1 finishes now with status 0 or 429: must NOT alter window 2.
+	slowRelease(0, false)
+	state.mu.Lock()
+	countAfterStale := state.requestCount
+	throttledAfterStale := state.throttled
+	state.mu.Unlock()
+	if countAfterStale != 1 || throttledAfterStale {
+		t.Fatalf("stale release mutated window 2: count=%d throttled=%v", countAfterStale, throttledAfterStale)
+	}
+
+	// 22nd request 10s later must stay in window 2 (count becomes 2, not reset).
+	currentTime = currentTime.Add(10 * time.Second)
+	rel22, err := state.beforeSend(context.Background())
+	if err != nil {
+		t.Fatalf("req 22 failed: %v", err)
+	}
+	rel22(http.StatusOK, false)
+
+	state.mu.Lock()
+	count22 := state.requestCount
+	state.mu.Unlock()
+	if count22 != 2 {
+		t.Fatalf("requestCount after req 22 = %d, want 2", count22)
+	}
+}
+
+func TestGeminiWakingIntoThrottledWindowResleeps(t *testing.T) {
+	currentTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	state := newGeminiRateLimitState()
+	state.nowFunc = func() time.Time { return currentTime }
+
+	sleepCount := 0
+	state.sleepFunc = func(ctx context.Context, d time.Duration) error {
+		sleepCount++
+		if sleepCount == 1 {
+			// Simulate waking up into a newer window that is already proactively throttled.
+			state.mu.Lock()
+			state.windowStart = currentTime.Add(2 * time.Minute)
+			state.requestCount = GeminiProactiveLimit
+			state.throttled = true
+			state.mu.Unlock()
+			currentTime = currentTime.Add(d)
+			return nil
+		}
+		currentTime = currentTime.Add(d)
+		return nil
+	}
+
+	// Fill window 1 so the next caller sleeps.
+	for i := 1; i <= GeminiProactiveLimit; i++ {
+		rel, err := state.beforeSend(context.Background())
+		if err != nil {
+			t.Fatalf("req %d failed: %v", i, err)
+		}
+		rel(http.StatusOK, false)
+	}
+
+	rel, err := state.beforeSend(context.Background())
+	if err != nil {
+		t.Fatalf("throttled req failed: %v", err)
+	}
+	rel(http.StatusOK, false)
+
+	if sleepCount != 2 {
+		t.Fatalf("expected caller waking into throttled window to re-sleep (sleepCount=2), got %d", sleepCount)
+	}
+}

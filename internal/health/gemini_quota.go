@@ -273,3 +273,18 @@ func ResetGeminiBackoff(groupID uint, model string) {
 
 	delete(geminiBackoffs, key)
 }
+
+func applyEmbeddingRateLimitJitter(decisionContext DecisionContext, result *Decision, now time.Time) {
+	if result == nil || decisionContext.Operation != execution.OperationEmbeddingsCreate ||
+		result.RuleID != "rate_limit.model.default_cooldown" ||
+		decisionContext.DefaultRateLimitCooldown <= 0 || decisionContext.CredentialID == 0 {
+		return
+	}
+	slot := int64((decisionContext.CredentialID*7)%31) - 15
+	offset := time.Duration(int64(decisionContext.DefaultRateLimitCooldown) * slot / 60)
+	cooldown := decisionContext.DefaultRateLimitCooldown + offset
+	if cooldown < 5*time.Second {
+		cooldown = 5 * time.Second
+	}
+	result.CooldownUntil = now.Add(cooldown)
+}

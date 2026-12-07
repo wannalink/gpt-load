@@ -392,3 +392,41 @@ func TestParseGeminiQuotaModel(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddingRateLimitJitterSpreadsCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	seen := make(map[time.Duration]bool)
+
+	for credID := uint(65); credID <= 96; credID++ {
+		decision := JudgeExecution(ExecutionAttempt{
+			DispatchState: execution.DispatchMaybeSent,
+			StatusCode:    http.StatusTooManyRequests,
+			Evidence: &execution.ErrorEvidence{
+				Kind:         execution.ErrorKindHTTP,
+				Hint:         execution.FailureHintRateLimited,
+				StatusCode:   http.StatusTooManyRequests,
+				Summary:      "Upstream rate limited the request.",
+				ReplaySafety: execution.ReplaySafetyRejectedBeforeProcessing,
+			},
+			Now: now,
+		}, DecisionContext{
+			Method:                   http.MethodPost,
+			Operation:                execution.OperationEmbeddingsCreate,
+			DefaultRateLimitCooldown: time.Minute,
+			CredentialID:             credID,
+		})
+
+		if decision.RuleID != "rate_limit.model.default_cooldown" {
+			t.Fatalf("cred %d RuleID = %q, want rate_limit.model.default_cooldown", credID, decision.RuleID)
+		}
+		cooldown := decision.CooldownUntil.Sub(now)
+		if cooldown < 45*time.Second || cooldown > 75*time.Second {
+			t.Fatalf("cred %d cooldown = %v, want in [45s, 75s]", credID, cooldown)
+		}
+		seen[cooldown] = true
+	}
+
+	if len(seen) < 10 {
+		t.Fatalf("expected jittered cooldowns across 32 keys, got only %d distinct durations", len(seen))
+	}
+}

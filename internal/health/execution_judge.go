@@ -671,6 +671,7 @@ func rateLimitDecision(attempt ExecutionAttempt, decisionContext DecisionContext
 		return result
 	}
 	result.CooldownUntil = attempt.Now.Add(decisionContext.DefaultRateLimitCooldown)
+	applyEmbeddingRateLimitJitter(decisionContext, &result, attempt.Now)
 	return result
 }
 

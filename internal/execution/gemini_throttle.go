@@ -25,7 +25,7 @@ const GeminiHighDemandMaxBackoff = 4 * time.Minute
 // isGeminiThrottledTarget reports whether the attempt targets Google Gemini and
 // is subject to proactive rate limiting and 429 throttling.
 func isGeminiThrottledTarget(spec AttemptSpec) bool {
-	if strings.Contains(spec.Path, "/v1beta/openai") {
+	if spec.Operation == OperationEmbeddingsCreate || strings.Contains(spec.Path, "/v1beta/openai") {
 		return false
 	}
 	channelID := strings.ToLower(strings.TrimSpace(spec.ChannelID))
@@ -106,9 +106,6 @@ type geminiRateLimitState struct {
 	requestCount int
 	throttled    bool
 
-	// sendMu serializes upstream sends during recovery/throttled states.
-	sendMu sync.Mutex
-
 	// overridable for deterministic unit testing
 	nowFunc   func() time.Time
 	sleepFunc func(ctx context.Context, d time.Duration) error
@@ -156,55 +153,52 @@ func (s *geminiRateLimitState) sleep(ctx context.Context, d time.Duration) error
 // increments the proactive dispatch count, and returns a release function to update state on response completion.
 func (s *geminiRateLimitState) beforeSend(ctx context.Context) (release func(statusCode int, hitExhaustion429 bool), err error) {
 	s.mu.Lock()
-	now := s.now()
-	if s.windowStart.IsZero() || now.Sub(s.windowStart) >= GeminiThrottleWindow {
-		// First request ever or previous 5m5s window fully elapsed: start fresh window
-		s.windowStart = now
-		s.requestCount = 0
-		s.throttled = false
-	}
-	isThrottled := s.throttled || s.requestCount >= GeminiProactiveLimit
-	windowStart := s.windowStart
-	s.mu.Unlock()
-
-	if isThrottled {
-		if d := windowStart.Add(GeminiThrottleWindow).Sub(now); d > 0 {
-			log.Printf("[gemini-throttle] throttle active (count=%d, throttled=%v): pausing request for %v (window started at %v)",
-				s.requestCount, s.throttled, d, windowStart.Format(time.RFC3339))
-			if err := s.sleep(ctx, d); err != nil {
-				log.Printf("[gemini-throttle] request canceled while waiting in throttle queue: %v", err)
+	var sendWindow time.Time
+	for {
+		now := s.now()
+		if s.windowStart.IsZero() || now.Sub(s.windowStart) >= GeminiThrottleWindow {
+			// First request ever or previous 5m5s window fully elapsed: start fresh window
+			s.windowStart = now
+			s.requestCount = 0
+			s.throttled = false
+		}
+		if !s.throttled && s.requestCount < GeminiProactiveLimit {
+			if err := ctx.Err(); err != nil {
+				s.mu.Unlock()
 				return nil, err
 			}
-			log.Printf("[gemini-throttle] throttle window elapsed, resuming dispatch")
+			s.requestCount++
+			if s.requestCount >= GeminiProactiveLimit {
+				log.Printf("[gemini-throttle] proactive limit reached (%d/%d requests in window): engaging proactive throttle for subsequent requests",
+					s.requestCount, GeminiProactiveLimit)
+				s.throttled = true
+			}
+			sendWindow = s.windowStart
+			s.mu.Unlock()
+			break
 		}
 
-		s.mu.Lock()
-		nowAfterSleep := s.now()
-		if nowAfterSleep.Sub(s.windowStart) >= GeminiThrottleWindow {
-			s.throttled = false
+		d := s.windowStart.Add(GeminiThrottleWindow).Sub(now)
+		if d <= 0 {
+			s.windowStart = now
 			s.requestCount = 0
+			s.throttled = false
+			continue
 		}
+		count := s.requestCount
+		throttled := s.throttled
+		winStart := s.windowStart
 		s.mu.Unlock()
-	}
 
-	// Serialize upstream sends during recovery/throttling state
-	s.sendMu.Lock()
-	if err := ctx.Err(); err != nil {
-		s.sendMu.Unlock()
-		return nil, err
+		log.Printf("[gemini-throttle] throttle active (count=%d, throttled=%v): pausing request for %v (window started at %v)",
+			count, throttled, d, winStart.Format(time.RFC3339))
+		if err := s.sleep(ctx, d); err != nil {
+			log.Printf("[gemini-throttle] request canceled while waiting in throttle queue: %v", err)
+			return nil, err
+		}
+		log.Printf("[gemini-throttle] throttle window elapsed, resuming dispatch")
+		s.mu.Lock()
 	}
-
-	sendTime := s.now()
-
-	s.mu.Lock()
-	s.requestCount++
-	if s.requestCount >= GeminiProactiveLimit {
-		log.Printf("[gemini-throttle] proactive limit reached (%d/%d requests in window): engaging proactive throttle for subsequent requests",
-			s.requestCount, GeminiProactiveLimit)
-		s.throttled = true
-	}
-	s.mu.Unlock()
-	s.sendMu.Unlock()
 
 	var released bool
 	release = func(statusCode int, hitExhaustion429 bool) {
@@ -215,6 +209,10 @@ func (s *geminiRateLimitState) beforeSend(ctx context.Context) (release func(sta
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
+
+		if !s.windowStart.Equal(sendWindow) {
+			return
+		}
 
 		if statusCode == 0 && !hitExhaustion429 {
 			// Network error (Google API was NOT reached at all):
@@ -228,14 +226,6 @@ func (s *geminiRateLimitState) beforeSend(ctx context.Context) (release func(sta
 			return
 		}
 
-		// Google API WAS reached (statusCode > 0, e.g. 200, 400, 429, 500, etc.).
-		// Any request reaching Google API starts the 5m window if the timer is not currently running.
-		if sendTime.Sub(s.windowStart) >= GeminiThrottleWindow {
-			s.windowStart = sendTime
-			s.requestCount = 1
-			s.throttled = false
-		}
-
 		if hitExhaustion429 {
 			// Reactive safety net triggered
 			log.Printf("[gemini-throttle] 429 quota exhaustion detected (status=%d): engaging reactive throttle latch for window", statusCode)
@@ -247,9 +237,10 @@ func (s *geminiRateLimitState) beforeSend(ctx context.Context) (release func(sta
 
 // GeminiThrottleRegistry manages rate-limiting states per channel and model pauses.
 type GeminiThrottleRegistry struct {
-	mu          sync.Mutex
-	states      map[string]*geminiRateLimitState
-	modelPauses map[string]*geminiModelPauseState
+	mu                  sync.Mutex
+	states              map[string]*geminiRateLimitState
+	modelPauses         map[string]*geminiModelPauseState
+	embeddingThrottlers map[string]*GeminiEmbeddingThrottler
 }
 
 var geminiModelPauseSteps = []time.Duration{
@@ -284,8 +275,9 @@ func ResetGeminiModelPause(model string) {
 // NewGeminiThrottleRegistry creates a new registry for tracking Gemini throttle states.
 func NewGeminiThrottleRegistry() *GeminiThrottleRegistry {
 	r := &GeminiThrottleRegistry{
-		states:      make(map[string]*geminiRateLimitState),
-		modelPauses: make(map[string]*geminiModelPauseState),
+		states:              make(map[string]*geminiRateLimitState),
+		modelPauses:         make(map[string]*geminiModelPauseState),
+		embeddingThrottlers: make(map[string]*GeminiEmbeddingThrottler),
 	}
 	activeGeminiThrottleRegistry.Store(r)
 	return r
@@ -440,6 +432,10 @@ func (e *GeminiThrottledExecutor) Execute(ctx context.Context, spec AttemptSpec)
 				Summary:    "executor is unavailable",
 			},
 		}
+	}
+
+	if isGeminiEmbeddingTarget(spec) {
+		return e.registry.getEmbeddingThrottler(spec).execute(ctx, e.inner, spec)
 	}
 
 	if !isGeminiThrottledTarget(spec) {
