@@ -41,11 +41,30 @@ func SanitizeErrorMessageText(value string) string {
 func extractJSONErrorMessage(body []byte) (string, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	var payload map[string]any
-	if err := decoder.Decode(&payload); err != nil {
+	var raw any
+	if err := decoder.Decode(&raw); err != nil {
 		return "", false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	if arr, ok := raw.([]any); ok {
+		for _, item := range arr {
+			if obj, ok := item.(map[string]any); ok {
+				if nested, ok := obj["error"].(map[string]any); ok {
+					if message := firstErrorMessage(nested); message != "" {
+						return message, true
+					}
+				}
+				if message := firstErrorMessage(obj); message != "" {
+					return message, true
+				}
+			}
+		}
+		return "", true
+	}
+	payload, ok := raw.(map[string]any)
+	if !ok {
 		return "", false
 	}
 	if nested, ok := payload["error"].(map[string]any); ok {
