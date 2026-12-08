@@ -129,17 +129,34 @@ SHUTDOWN_EVENT = threading.Event()
 # ---------------------------------------------------------------------------
 try:
     import spaces  # type: ignore
-
-    @spaces.GPU(duration=15)
-    def _zerogpu_supervisor_check() -> str:
-        return "ZeroGPU Supervisor Online"
-
-    _check_status = _zerogpu_supervisor_check()
-    HAS_ZEROGPU = True
-    logger.info(f"Hugging Face ZeroGPU environment detected ({_check_status}).")
-except (ImportError, AttributeError):
+except ImportError:
     spaces = None
+    import sys
+    import types
+    spaces_mod = types.ModuleType("spaces")
+    def _dummy_gpu(*args, **kwargs):
+        if len(args) == 1 and callable(args[0]):
+            return args[0]
+        def decorator(f):
+            return f
+        return decorator
+    spaces_mod.GPU = _dummy_gpu  # type: ignore
+    sys.modules["spaces"] = spaces_mod
+    spaces = spaces_mod
+
+@spaces.GPU(duration=15)
+def _zerogpu_supervisor_check() -> str:
+    return "ZeroGPU Supervisor Online"
+
+try:
+    _check_status = _zerogpu_supervisor_check()
+    HAS_ZEROGPU = spaces is not None and not getattr(spaces.GPU, "_is_dummy", False)
+except Exception:
     HAS_ZEROGPU = False
+
+if HAS_ZEROGPU:
+    logger.info("Hugging Face ZeroGPU environment detected.")
+else:
     logger.info("Standard CPU / local environment detected (spaces module absent).")
 
 # ---------------------------------------------------------------------------
