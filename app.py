@@ -387,35 +387,34 @@ def ensure_web_ui_built():
             except Exception:
                 pass
 
-    # Ensure dist directory and fallback index.html always exist so go:embed never fails
+    # Ensure dist directory always exists
     dist_dir = os.path.dirname(os.path.join("internal", "webui", "dist", "index.html"))
     os.makedirs(dist_dir, exist_ok=True)
     dist_index = os.path.join(dist_dir, "index.html")
+
+    web_dir = os.path.abspath("web")
+    if os.path.exists(web_dir) and os.path.exists(os.path.join(web_dir, "package.json")):
+        npm_bin = shutil.which("npm") or shutil.which("pnpm")
+        if not npm_bin:
+            logger.warning("Node.js/npm not found in PATH; skipping web UI compilation.")
+        else:
+            logger.info("Compiling Vue 3 / Vite Web UI assets in web/...")
+            try:
+                subprocess.check_call([npm_bin, "install", "-g", "pnpm"], timeout=60)
+                subprocess.check_call([npm_bin, "install", "--no-audit", "--no-fund"], cwd=web_dir, timeout=120)
+                pnpm_bin = shutil.which("pnpm") or "pnpm"
+                subprocess.check_call([pnpm_bin, "run", "build"], cwd=web_dir, timeout=180)
+                logger.info("Web UI compiled successfully into internal/webui/dist.")
+            except Exception as exc:
+                logger.error(f"Failed to compile Web UI assets: {exc}")
+
+    # Only write fallback index.html if dist/index.html is still missing so go:embed never fails
     if not os.path.exists(dist_index) or os.path.getsize(dist_index) == 0:
         try:
             with open(dist_index, "w", encoding="utf-8") as f:
                 f.write('<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>GPT-Load</title></head><body><h1>GPT-Load</h1><p>Web UI fallback</p></body></html>')
         except Exception:
             pass
-
-    web_dir = os.path.abspath("web")
-    if not os.path.exists(web_dir) or not os.path.exists(os.path.join(web_dir, "package.json")):
-        return
-
-    npm_bin = shutil.which("npm") or shutil.which("pnpm")
-    if not npm_bin:
-        logger.warning("Node.js/npm not found in PATH; skipping web UI compilation.")
-        return
-
-    logger.info("Compiling Vue 3 / Vite Web UI assets in web/...")
-    try:
-        subprocess.check_call([npm_bin, "install", "-g", "pnpm"], timeout=60)
-        subprocess.check_call([npm_bin, "install", "--no-audit", "--no-fund"], cwd=web_dir, timeout=120)
-        pnpm_bin = shutil.which("pnpm") or "pnpm"
-        subprocess.check_call([pnpm_bin, "run", "build"], cwd=web_dir, timeout=180)
-        logger.info("Web UI compiled successfully into internal/webui/dist.")
-    except Exception as exc:
-        logger.error(f"Failed to compile Web UI assets: {exc}")
 
 def get_current_commit_sha() -> str:
     try:
@@ -790,13 +789,22 @@ def sync_github_to_hf_space(target_url: Optional[str] = None) -> bool:
                 ["git", "rev-parse", "HEAD"], cwd=tmp_sync_dir, text=True
             ).strip()
 
-        # Ensure prebuilt webui dist assets are present in sync repo before writing tree
+        # Only copy local dist assets if synced GitHub repo lacks real prebuilt dist/index.html
         dist_dir_sync = os.path.join(tmp_sync_dir, "internal", "webui", "dist")
+        dist_index_sync = os.path.join(dist_dir_sync, "index.html")
         local_dist_dir = os.path.abspath(os.path.join("internal", "webui", "dist"))
-        if os.path.exists(local_dist_dir):
-            os.makedirs(dist_dir_sync, exist_ok=True)
-            shutil.copytree(local_dist_dir, dist_dir_sync, dirs_exist_ok=True)
-            subprocess.run(["git", "add", "-f", "internal/webui/dist"], cwd=tmp_sync_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        local_dist_index = os.path.join(local_dist_dir, "index.html")
+        has_repo_dist = os.path.exists(dist_index_sync) and os.path.getsize(dist_index_sync) > 0
+        if not has_repo_dist and os.path.exists(local_dist_index):
+            try:
+                with open(local_dist_index, "r", encoding="utf-8", errors="replace") as f:
+                    is_fallback = "Web UI fallback" in f.read()
+            except Exception:
+                is_fallback = True
+            if not is_fallback:
+                os.makedirs(dist_dir_sync, exist_ok=True)
+                shutil.copytree(local_dist_dir, dist_dir_sync, dirs_exist_ok=True)
+                subprocess.run(["git", "add", "-f", "internal/webui/dist"], cwd=tmp_sync_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         # Strip repository screenshots to satisfy Hugging Face Hub limits
         subprocess.call(
