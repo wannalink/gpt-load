@@ -1062,9 +1062,6 @@ async def reverse_proxy_handler(request: Request, path: str):
     Transparently stream all GPT-Load data-plane (/v1/*), control-plane (/api/*),
     and WebUI static asset requests to internal gpt-load engine.
     """
-    if path == "gradio" or path.startswith("gradio/"):
-        return await demo.app(request.scope, request.receive, request.send)
-
     if http_client is None:
         return Response("Gateway initializing", status_code=503)
 
